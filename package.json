@@ -1,0 +1,42 @@
+{
+  "name": "homebridge-hifi2",
+  "displayName": "Homebridge HiFi2",
+  "version": "0.1.1",
+  "description": "HomeKit control of Leviton / HAI Hi-Fi2 whole-home audio zones: power, source and volume.",
+  "license": "MIT",
+  "private": true,
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "config.schema.json",
+    "README.md"
+  ],
+  "keywords": [
+    "homebridge-plugin",
+    "hifi2",
+    "leviton",
+    "hai",
+    "audio"
+  ],
+  "engines": {
+    "node": "^20.0.0 || ^22.0.0 || >=24.0.0",
+    "homebridge": "^1.8.0 || ^2.0.0"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc",
+    "lint": "eslint src test",
+    "test": "vitest run",
+    "fake": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/runFake.mts",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@homebridge/hap-nodejs": "^2.3.0",
+    "@types/node": "^22.0.0",
+    "eslint": "^9.0.0",
+    "homebridge": "^2.5.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^3.0.0"
+  }
+}
