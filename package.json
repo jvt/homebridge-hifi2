@@ -1,15 +1,25 @@
 {
   "name": "homebridge-hifi2",
   "displayName": "Homebridge HiFi2",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "HomeKit control of Leviton / HAI Hi-Fi2 whole-home audio zones: power, source and volume.",
   "license": "MIT",
-  "private": true,
+  "author": "Joe Torraca",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jvt/homebridge-hifi2.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jvt/homebridge-hifi2/issues"
+  },
+  "homepage": "https://github.com/jvt/homebridge-hifi2",
   "main": "dist/index.js",
   "files": [
     "dist",
     "config.schema.json",
-    "README.md"
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
   ],
   "keywords": [
     "homebridge-plugin",
@@ -19,24 +29,27 @@
     "audio"
   ],
   "engines": {
-    "node": "^20.0.0 || ^22.0.0 || >=24.0.0",
+    "node": "^22.12.0 || ^24.0.0 || ^26.0.0",
     "homebridge": "^1.8.0 || ^2.0.0"
   },
   "scripts": {
     "build": "rm -rf dist && tsc",
-    "lint": "eslint src test",
+    "lint": "eslint . --max-warnings 0",
+    "pretest": "npm run build",
     "test": "vitest run",
+    "pretest:homebridge-1": "npm run build",
+    "test:homebridge-1": "HOMEBRIDGE=homebridge-1 vitest run",
     "fake": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/runFake.mts",
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "@eslint/js": "^9.0.0",
-    "@homebridge/hap-nodejs": "^2.3.0",
-    "@types/node": "^22.0.0",
-    "eslint": "^9.0.0",
-    "homebridge": "^2.5.0",
-    "typescript": "^5.9.0",
-    "typescript-eslint": "^8.0.0",
-    "vitest": "^3.0.0"
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.17.0",
+    "homebridge": "^2.6.0",
+    "homebridge-1": "npm:homebridge@^1.11.4",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
   }
 }

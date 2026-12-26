@@ -33,6 +33,7 @@ const ENABLED_SOURCES = [2, 6, 7, 8];
 const INITIAL_VOLUME = 25;
 
 export class FakeHiFi2 {
+  private readonly latencyMs: number;
   zones = new Map<number, FakeZone>();
   sources = new Map<number, FakeSource>();
   /** Every command received, with arrival time, for assertions. */
@@ -53,7 +54,8 @@ export class FakeHiFi2 {
    * commands are lost, which is how the real unit behaves when commands
    * arrive faster than it can reply.
    */
-  constructor(private readonly latencyMs = 0) {
+  constructor(latencyMs = 0) {
+    this.latencyMs = latencyMs;
     for (let z = 1; z <= 16; z++) {
       this.zones.set(z, {
         name: ZONE_NAMES[z - 1] ?? `Zone ${z}`,
