@@ -1,7 +1,7 @@
 {
   "name": "homebridge-hifi2",
   "displayName": "Homebridge HiFi2",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "HomeKit control of Leviton / HAI Hi-Fi2 whole-home audio zones: power, source and volume.",
   "license": "MIT",
   "author": "Joe Torraca",
