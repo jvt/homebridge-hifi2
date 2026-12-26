@@ -1,29 +1,16 @@
-import { EventEmitter, once } from 'node:events';
-import * as hap from '@homebridge/hap-nodejs';
-import type { API, Logging } from 'homebridge';
+import { once } from 'node:events';
+import type { EventEmitter } from 'node:events';
+import type { Characteristic as CharacteristicType, CharacteristicValue, Logging, PlatformAccessory, Service as ServiceType, WithUUID } from 'homebridge';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HiFi2Platform } from '../src/platform';
 import { FakeHiFi2 } from './fakeHiFi2';
 import { waitFor } from './helpers';
+import { createApi } from './homebridge';
+import type { TestApi } from './homebridge';
 
+const { hap } = createApi();
 const { Characteristic, Service, Categories } = hap;
-
-/** Stand-in for Homebridge's PlatformAccessory, built on the real HAP Accessory. */
-class TestAccessory extends hap.Accessory {
-  constructor(displayName: string, uuid: string, readonly category?: hap.Categories) {
-    super(displayName, uuid);
-  }
-}
-
-class TestApi extends EventEmitter {
-  hap = hap;
-  platformAccessory = TestAccessory;
-  published: TestAccessory[] = [];
-  publishExternalAccessories(_plugin: string, accessories: TestAccessory[]) {
-    this.published.push(...accessories);
-    this.emit('published');
-  }
-}
+type CharacteristicClass = WithUUID<new () => CharacteristicType>;
 
 const log = Object.assign(() => {}, {
   info() {}, warn() {}, error() {}, debug() {}, success() {}, log() {}, prefix: 'test',
@@ -32,25 +19,28 @@ const log = Object.assign(() => {}, {
 describe('HiFi2Platform', () => {
   let fake: FakeHiFi2;
   let api: TestApi;
+  let accessories: PlatformAccessory[];
   let platform: HiFi2Platform;
 
   const launch = async (config: Record<string, unknown> = {}) => {
     const port = await fake.listen();
-    api = new TestApi();
+    api = createApi();
+    accessories = [];
+    api.on('publishExternalAccessories', (published: PlatformAccessory[]) => accessories.push(...published));
     platform = new HiFi2Platform(
       log,
       { platform: 'HiFi2', host: '127.0.0.1', port, ...config },
-      api as unknown as API,
+      api,
     );
     // Shorten the command gap so tests run quickly.
     (platform.client as unknown as { commandGapMs: number }).commandGapMs = 2;
-    const published = once(api, 'published');
+    const published = once(api as unknown as EventEmitter, 'publishExternalAccessories');
     api.emit('didFinishLaunching');
     await published;
   };
 
   const zone = (name: string) => {
-    const accessory = api.published.find((a) => a.displayName === name);
+    const accessory = accessories.find((a) => a.displayName === name);
     if (!accessory) throw new Error(`no accessory ${name}`);
     return {
       accessory,
@@ -61,10 +51,10 @@ describe('HiFi2Platform', () => {
     };
   };
 
-  const set = (service: hap.Service, characteristic: typeof hap.Characteristic.Active, value: hap.CharacteristicValue) =>
+  const set = (service: ServiceType, characteristic: CharacteristicClass, value: CharacteristicValue) =>
     service.getCharacteristic(characteristic).handleSetRequest(value);
 
-  const value = (service: hap.Service, characteristic: typeof hap.Characteristic.Active) =>
+  const value = (service: ServiceType, characteristic: CharacteristicClass) =>
     service.getCharacteristic(characteristic).value;
 
   beforeEach(() => {
@@ -78,21 +68,21 @@ describe('HiFi2Platform', () => {
 
   it('publishes one receiver per enabled zone, named from the controller', async () => {
     await launch();
-    expect(api.published.map((a) => a.displayName)).toEqual([
+    expect(accessories.map((a) => a.displayName)).toEqual([
       'Patio Left', 'Living Room', 'Patio Right', 'Dining Room',
       'Den', 'Office', 'Deck', 'Garden',
     ]);
-    for (const accessory of api.published) {
+    for (const accessory of accessories) {
       expect(accessory.category).toBe(Categories.AUDIO_RECEIVER);
     }
-    expect(new Set(api.published.map((a) => a.UUID)).size).toBe(8);
+    expect(new Set(accessories.map((a) => a.UUID)).size).toBe(8);
   });
 
   it('skips zones listed in hiddenZones', async () => {
     await launch({ hiddenZones: [3, 8] });
-    expect(api.published.map((a) => a.displayName)).not.toContain('Patio Right');
-    expect(api.published.map((a) => a.displayName)).not.toContain('Garden');
-    expect(api.published).toHaveLength(6);
+    expect(accessories.map((a) => a.displayName)).not.toContain('Patio Right');
+    expect(accessories.map((a) => a.displayName)).not.toContain('Garden');
+    expect(accessories).toHaveLength(6);
   });
 
   it('keeps accessory identity tied to the controller, not the zone name', async () => {
@@ -128,7 +118,8 @@ describe('HiFi2Platform', () => {
     const diningRoom = zone('Dining Room');
     await set(diningRoom.tv, Characteristic.Active, 1);
     await set(diningRoom.tv, Characteristic.ActiveIdentifier, 8);
-    await waitFor(() => fake.zones.get(4)!.source === 8);
+    await waitFor(() => platform.client!.zones.get(4)!.source === 8);
+    expect(fake.zones.get(4)!.source).toBe(8);
     expect(fake.commands()).toEqual(expect.arrayContaining(['Z4POWER1', 'Z4SRC8']));
     expect(value(diningRoom.tv, Characteristic.ActiveIdentifier)).toBe(8);
     expect(value(diningRoom.tv, Characteristic.Active)).toBe(1);
@@ -177,8 +168,8 @@ describe('HiFi2Platform', () => {
     it('keeps showing the real volume after a drag to 0', async () => {
       await launch();
       const deck = await muteAt(44);
-      await waitFor(() => value(deck.fan, Characteristic.RotationSpeed) === 44);
-      expect(value(deck.fan, Characteristic.Active)).toBe(0);
+      await waitFor(() => value(deck.fan, Characteristic.Active) === 0 && platform.client!.zones.get(7)!.muted);
+      expect(value(deck.fan, Characteristic.RotationSpeed)).toBe(44);
       expect(fake.zones.get(7)!.volume).toBe(44);
     });
 
@@ -267,8 +258,8 @@ describe('HiFi2Platform', () => {
   });
 
   it('does nothing without a host', () => {
-    const bare = new TestApi();
-    const p = new HiFi2Platform(log, { platform: 'HiFi2' }, bare as unknown as API);
+    const bare = createApi();
+    const p = new HiFi2Platform(log, { platform: 'HiFi2' }, bare);
     expect(p.client).toBeUndefined();
     expect(bare.listenerCount('didFinishLaunching')).toBe(0);
   });

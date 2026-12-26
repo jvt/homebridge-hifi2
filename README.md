@@ -16,17 +16,12 @@ Siri examples: "Turn on the Living Room", "Set Living Room Volume to 40 percent"
 
 ## Install
 
-The plugin isn't on npm. Build a package and install it on the Homebridge server:
+Requires Homebridge 1.8 or newer, on Node 22, 24 or 26.
+
+In the Homebridge UI, open **Plugins**, search for `homebridge-hifi2` and install it. Or from a terminal on the Homebridge server:
 
 ```sh
-npm install
-npm pack                      # creates homebridge-hifi2-0.1.0.tgz
-```
-
-Copy the `.tgz` to the Homebridge server, then from the Homebridge UI terminal (or a shell in the Homebridge storage directory, usually `/var/lib/homebridge`):
-
-```sh
-npm install /path/to/homebridge-hifi2-0.1.0.tgz
+hb-service add homebridge-hifi2
 ```
 
 Restart Homebridge. The plugin appears under **Plugins** as "Homebridge HiFi2".
@@ -84,17 +79,4 @@ Not included: bass/treble/balance, paging, group settings, play/pause buttons.
 
 ## Development
 
-```sh
-npm test        # unit + integration tests against a simulated controller
-npm run lint
-npm run build
-npm run fake    # simulated controller on 127.0.0.1:2323 (seeded with sample zones and sources)
-```
-
-Run a local Homebridge against it with a scratch config:
-
-```sh
-./node_modules/.bin/homebridge -D -U <scratch dir with config.json> -P <dir containing a homebridge-hifi2 symlink to this repo> --strict-plugin-resolution
-```
-
-`-D` logs every command (`>`) and controller reply (`<`).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for testing, running it locally and releasing. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
