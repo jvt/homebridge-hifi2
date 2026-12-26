@@ -34,6 +34,10 @@ const INITIAL_VOLUME = 25;
 
 export class FakeHiFi2 {
   private readonly latencyMs: number;
+  /** Commands that get no reply the first time they arrive. */
+  loseOnce = new Set<string>();
+  /** Commands answered with an error, as if the firmware didn't know them. */
+  reject = new Set<string>();
   zones = new Map<number, FakeZone>();
   sources = new Map<number, FakeSource>();
   /** Every command received, with arrival time, for assertions. */
@@ -163,7 +167,11 @@ export class FakeHiFi2 {
     }
     const command = line.slice(1).toUpperCase();
     this.received.push({ command, at: Date.now() });
-    if (this.ignore.has(command)) return;
+    if (this.ignore.has(command) || this.loseOnce.delete(command)) return;
+    if (this.reject.has(command)) {
+      this.send(`?${command}`);
+      return;
+    }
     let m: RegExpMatchArray | null;
 
     if (command === 'VER') {

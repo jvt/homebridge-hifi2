@@ -49,13 +49,19 @@ interface QueuedCommand {
   /** Commands sharing a key replace each other while still queued. */
   key?: string;
   endsSync?: boolean;
+  /** The kind of message that answers this query. It is asked again if none comes. */
+  expects?: Message['type'];
+  attempts?: number;
 }
+
+/** How many times to ask each startup query before going on without the answer. */
+const MAX_QUERY_ATTEMPTS = 3;
 
 const silentLog: ClientLog = { info() {}, warn() {}, debug() {} };
 
 /**
  * Events:
- *  - 'ready'        first full state read completed
+ *  - 'ready'        first full state read completed, with the MAC address known
  *  - 'synced'       every full state read completed (including after reconnect)
  *  - 'connected' / 'disconnected'
  *  - 'zoneChanged' (zone: ZoneState)
@@ -83,6 +89,8 @@ export class HiFi2Client extends EventEmitter {
   private queue: QueuedCommand[] = [];
   /** A command has been sent and its reply is not finished yet. */
   private inFlight = false;
+  /** The query in flight, until its answer arrives. */
+  private unanswered?: QueuedCommand;
   private replyTimer?: NodeJS.Timeout;
   private quietTimer?: NodeJS.Timeout;
   private heartbeatTimer?: NodeJS.Timeout;
@@ -92,6 +100,8 @@ export class HiFi2Client extends EventEmitter {
   private lastReceived = 0;
   private awaitingSyncEnd = false;
   private ready = false;
+  /** The controller has sent its MAC address, or has none to send. */
+  private identityKnown = false;
   private closed = false;
 
   constructor(options: ClientOptions) {
@@ -193,6 +203,7 @@ export class HiFi2Client extends EventEmitter {
     clearInterval(this.heartbeatTimer);
     clearTimeout(this.syncTimer);
     this.inFlight = false;
+    this.unanswered = undefined;
     this.connected = false;
     this.awaitingSyncEnd = false;
     this.queue = [];
@@ -224,16 +235,24 @@ export class HiFi2Client extends EventEmitter {
   // ---- sending ----
 
   private sync(): void {
-    this.enqueue(cmd.netConfig());
-    this.enqueue(cmd.allZoneNames());
-    this.enqueue(cmd.allSourceNames());
-    for (let id = 1; id <= MAX_ZONES; id++) this.enqueue(cmd.zoneEnabled(id));
-    for (let id = 1; id <= MAX_SOURCES; id++) this.enqueue(cmd.sourceEnabled(id));
-    this.enqueue(cmd.allPower());
-    this.enqueue(cmd.allVolume());
-    this.enqueue(cmd.allSource());
-    this.enqueue(cmd.allMute());
-    // Responses come back in order, so the reply to this one marks the end.
+    this.query(cmd.netConfig(), 'mac');
+    this.query(cmd.allZoneNames(), 'zoneName');
+    this.query(cmd.allSourceNames(), 'sourceName');
+    for (let id = 1; id <= MAX_ZONES; id++) this.query(cmd.zoneEnabled(id), 'zoneEnable');
+    for (let id = 1; id <= MAX_SOURCES; id++) this.query(cmd.sourceEnabled(id), 'sourceEnable');
+    this.query(cmd.allPower(), 'power');
+    this.query(cmd.allVolume(), 'volume');
+    this.query(cmd.allSource(), 'source');
+    this.query(cmd.allMute(), 'mute');
+    this.endSync();
+  }
+
+  private query(command: string, expects: Message['type']): void {
+    this.queue.push({ command, expects });
+  }
+
+  /** Responses come back in order, so the reply to this one marks the end. */
+  private endSync(): void {
     this.queue.push({ command: cmd.version(), endsSync: true });
     this.pump();
   }
@@ -266,6 +285,7 @@ export class HiFi2Client extends EventEmitter {
     this.log.debug(`> ${next.command}`);
     this.socket.write(frame(next.command));
     this.inFlight = true;
+    this.unanswered = next.expects ? next : undefined;
     if (next.endsSync) {
       this.awaitingSyncEnd = true;
       this.syncTimer = setTimeout(() => this.finishSync(), this.syncTimeoutMs);
@@ -277,13 +297,32 @@ export class HiFi2Client extends EventEmitter {
     clearTimeout(this.replyTimer);
     clearTimeout(this.quietTimer);
     this.inFlight = false;
+    const lost = this.unanswered;
+    this.unanswered = undefined;
+    if (lost) this.askAgain(lost);
     this.pump();
+  }
+
+  private askAgain(query: QueuedCommand): void {
+    const attempts = (query.attempts ?? 1) + 1;
+    if (attempts > MAX_QUERY_ATTEMPTS) {
+      this.log.debug(`No answer to ${query.command}`);
+      return;
+    }
+    this.queue.unshift({ ...query, attempts });
   }
 
   private finishSync(): void {
     if (!this.awaitingSyncEnd) return;
     this.awaitingSyncEnd = false;
     clearTimeout(this.syncTimer);
+    if (!this.identityKnown) {
+      // Zones published under any other identity would lose their pairings.
+      this.log.debug('Still waiting for the MAC address');
+      this.query(cmd.netConfig(), 'mac');
+      this.endSync();
+      return;
+    }
     if (!this.ready) {
       this.ready = true;
       this.emit('ready');
@@ -311,6 +350,7 @@ export class HiFi2Client extends EventEmitter {
   }
 
   private onMessage(message: Message): void {
+    if (message.type === this.unanswered?.expects) this.unanswered = undefined;
     switch (message.type) {
       case 'version':
         this.version = message.value;
@@ -318,6 +358,7 @@ export class HiFi2Client extends EventEmitter {
         break;
       case 'mac':
         this.mac = message.value;
+        this.identityKnown = true;
         break;
       case 'zoneName':
         this.updateZone(message.zone, { name: message.name });
@@ -346,6 +387,8 @@ export class HiFi2Client extends EventEmitter {
         break;
       case 'error':
         this.log.warn(`Hi-Fi2 rejected command: ${message.command}`);
+        if (message.command.toUpperCase() === cmd.netConfig()) this.identityKnown = true;
+        if (message.command.toUpperCase() === this.unanswered?.command) this.unanswered = undefined;
         break;
       case 'allOff':
       case 'unknown':

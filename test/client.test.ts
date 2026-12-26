@@ -11,14 +11,19 @@ describe('HiFi2Client', () => {
   let client: HiFi2Client;
   let port: number;
 
-  const start = async (options: { commandGapMs?: number } = {}) => {
+  const create = (options: { commandGapMs?: number; replyTimeoutMs?: number } = {}) => {
     client = new HiFi2Client({
       host: '127.0.0.1',
       port,
       commandGapMs: options.commandGapMs ?? GAP,
+      replyTimeoutMs: options.replyTimeoutMs,
       reconnectMinMs: 20,
       reconnectMaxMs: 40,
     });
+  };
+
+  const start = async (options: { commandGapMs?: number; replyTimeoutMs?: number } = {}) => {
+    create(options);
     client.connect();
     await once(client, 'ready');
   };
@@ -68,6 +73,52 @@ describe('HiFi2Client', () => {
     expect(fake.dropped).toEqual([]);
     expect(client.zones.get(4)).toMatchObject({ power: true, source: 7 });
   }, 15_000);
+
+  describe('when a startup reply is lost', () => {
+    const timesAsked = (command: string) => fake.commands().filter((c) => c === command).length;
+
+    for (const command of ['NETCONFIG?', 'Z0NAME?', 'S0NAME?', 'Z2ENABLE?', 'S3ENABLE?', 'Z0POWER?', 'Z0VOLUME?', 'Z0SRC?']) {
+      it(`asks ${command} again`, async () => {
+        fake.loseOnce.add(command);
+        await start({ replyTimeoutMs: 50 });
+        expect(timesAsked(command)).toBe(2);
+        expect(client.mac).toBe('00:00:5e:00:53:01');
+        expect(client.zones.get(2)).toEqual({
+          id: 2, name: 'Living Room', enabled: true, power: true, volume: 30, muted: false, source: 2,
+        });
+        expect(client.sources.get(3)).toEqual({ id: 3, name: 'TV', enabled: false });
+      });
+    }
+
+    it('is not ready until the MAC address is known', async () => {
+      fake.ignore.add('NETCONFIG?');
+      create({ replyTimeoutMs: 20 });
+      let ready = false;
+      client.once('ready', () => { ready = true; });
+      client.connect();
+      await waitFor(() => timesAsked('NETCONFIG?') >= 6);
+      expect(ready).toBe(false);
+
+      fake.ignore.clear();
+      await waitFor(() => ready);
+      expect(client.mac).toBe('00:00:5e:00:53:01');
+    });
+
+    it('is ready without a MAC address if the controller rejects the question', async () => {
+      fake.reject.add('NETCONFIG?');
+      await start({ replyTimeoutMs: 50 });
+      expect(client.mac).toBe('');
+      expect(timesAsked('NETCONFIG?')).toBe(1);
+    });
+
+    it('stops asking about a zone the controller never answers for', async () => {
+      fake.ignore.add('Z16ENABLE?');
+      await start({ replyTimeoutMs: 20 });
+      expect(timesAsked('Z16ENABLE?')).toBe(3);
+      expect(client.zones.get(16)!.enabled).toBe(false);
+      expect(client.zones.get(2)!.enabled).toBe(true);
+    });
+  });
 
   it('moves on when a command gets no reply', async () => {
     client = new HiFi2Client({ host: '127.0.0.1', port, commandGapMs: GAP, replyTimeoutMs: 100 });

@@ -64,20 +64,19 @@ export class HiFi2Platform implements DynamicPlatformPlugin {
       );
     }, STARTUP_WARNING_MS);
 
-    client.once('ready', () => {
-      clearTimeout(warning);
-      this.publishZones();
-    });
     client.on('zoneChanged', (zone: ZoneState) => this.zoneAccessories.get(zone.id)?.update());
     client.on('sourcesChanged', () => {
       for (const zone of this.zoneAccessories.values()) zone.update();
     });
     client.on('synced', () => {
+      clearTimeout(warning);
+      this.publishZones();
       for (const zone of this.zoneAccessories.values()) zone.update();
     });
     client.connect();
   }
 
+  /** Publishes the enabled zones that aren't published yet. */
   private publishZones(): void {
     const client = this.client!;
     const { hap, platformAccessory: Accessory } = this.api;
@@ -85,7 +84,11 @@ export class HiFi2Platform implements DynamicPlatformPlugin {
     // Tie identity to the controller's MAC so pairings survive an IP change.
     const identity = client.mac || `${this.config.host}`;
 
-    const zones = [...client.zones.values()].filter((z) => z.enabled && !hidden.has(z.id));
+    const zones = [...client.zones.values()].filter(
+      (z) => z.enabled && !hidden.has(z.id) && !this.zoneAccessories.has(z.id),
+    );
+    if (!zones.length && this.zoneAccessories.size) return;
+
     const sources = [...client.sources.values()].filter((s) => s.enabled).map((s) => s.name);
     this.log.info(`Hi-Fi2 ${client.version} (${identity})`);
     this.log.info(`Enabled sources: ${sources.join(', ') || 'none'}`);
