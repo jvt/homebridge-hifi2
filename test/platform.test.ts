@@ -32,8 +32,8 @@ describe('HiFi2Platform', () => {
       { platform: 'HiFi2', host: '127.0.0.1', port, ...config },
       api,
     );
-    // Shorten the command gap so tests run quickly.
-    (platform.client as unknown as { commandGapMs: number }).commandGapMs = 2;
+    // Shorten the waits so tests run quickly.
+    Object.assign(platform.client!, { commandGapMs: 2, replyTimeoutMs: 50, reconnectDelay: 20 });
     const published = once(api as unknown as EventEmitter, 'publishExternalAccessories');
     api.emit('didFinishLaunching');
     await published;
@@ -89,6 +89,28 @@ describe('HiFi2Platform', () => {
     await launch();
     const first = zone('Living Room').accessory.UUID;
     expect(first).toBe(hap.uuid.generate('homebridge-hifi2:00:00:5e:00:53:01:zone:2'));
+  });
+
+  it('keeps the same identity when the reply with the MAC address is lost', async () => {
+    fake.loseOnce.add('NETCONFIG?');
+    await launch();
+    expect(zone('Living Room').accessory.UUID).toBe(
+      hap.uuid.generate('homebridge-hifi2:00:00:5e:00:53:01:zone:2'),
+    );
+  });
+
+  it('publishes a zone it missed at startup after reconnecting', async () => {
+    fake.ignore.add('Z2ENABLE?');
+    await launch();
+    expect(accessories).toHaveLength(7);
+
+    fake.ignore.clear();
+    fake.dropClients();
+    await once(platform.client!, 'synced');
+    expect(accessories).toHaveLength(8);
+    expect(accessories[7].displayName).toBe('Living Room');
+    expect(accessories[7].UUID).toBe(hap.uuid.generate('homebridge-hifi2:00:00:5e:00:53:01:zone:2'));
+    expect(value(zone('Living Room').tv, Characteristic.Active)).toBe(1);
   });
 
   it('exposes all 8 sources with only enabled ones shown', async () => {
