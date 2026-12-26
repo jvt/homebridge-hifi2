@@ -115,6 +115,8 @@ export class FakeHiFi2 {
 
   private onConnection(socket: net.Socket): void {
     this.sockets.add(socket);
+    // Send every line at once. Otherwise Linux can hold back the rest of a reply for 40 ms.
+    socket.setNoDelay(true);
     socket.setEncoding('utf8');
     let buffer = '';
     socket.on('data', (chunk: string) => {
